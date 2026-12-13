@@ -10,6 +10,9 @@ import {
   Info,
   Cloud,
   Cpu,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
 } from "lucide-react";
 import type {
   BrandProfile,
@@ -50,6 +53,7 @@ export function DraftStudioTab({
   const [activeDraftId, setActiveDraftId] = useState<string>(
     drafts[0]?.draftId || ""
   );
+  const [slideIndex, setSlideIndex] = useState(0);
   const [generating, setGenerating] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,16 +74,24 @@ export function DraftStudioTab({
     references.find((r) => r.refId === (activeDraft?.refId || selectedRefId)) ||
     references[0];
 
+  const totalScenes = activeDraft?.blueprint?.scenes.length ?? 1;
+  const safeSlideIndex = Math.max(0, Math.min(totalScenes - 1, slideIndex));
+  const activeScene = activeDraft?.blueprint?.scenes[safeSlideIndex];
+
   useEffect(() => {
-    if (!activeDraft?.blueprint) return;
+    setSlideIndex(0);
+  }, [activeDraft?.draftId]);
+
+  useEffect(() => {
+    if (!activeScene) return;
     const nextCopy: Record<string, string> = {};
-    for (const layer of activeDraft.blueprint.scenes[0]?.layers || []) {
+    for (const layer of activeScene.layers) {
       if (layer.type === "text" || layer.type === "badge") {
         nextCopy[layer.id] = layer.adaptedText || layer.originalText || "";
       }
     }
     setCopyEdits(nextCopy);
-  }, [activeDraft?.draftId, activeDraft?.updatedAt]);
+  }, [activeDraft?.draftId, activeDraft?.updatedAt, safeSlideIndex, activeScene]);
 
   async function handleGenerate() {
     if (!selectedBrandId || !selectedRefId) return;
@@ -99,6 +111,7 @@ export function DraftStudioTab({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to generate draft");
       setActiveDraftId(data.draft.draftId);
+      setSlideIndex(0);
       onDraftsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Generation failed");
@@ -119,7 +132,7 @@ export function DraftStudioTab({
       const res = await fetch(`/api/drafts/${activeDraft.draftId}/regenerate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, sceneIndex: safeSlideIndex }),
       });
       if (res.ok) {
         onDraftsChanged();
@@ -142,6 +155,19 @@ export function DraftStudioTab({
 
   const productAssets =
     activeBrand?.assets.filter((a) => a.kind === "product_cutout") || [];
+
+  const activeRefSlidePath =
+    activeRef?.slides?.[safeSlideIndex]?.relativePath || activeRef?.relativePath;
+  const activeDraftSlideArtifact =
+    activeDraft?.artifacts.slideArtifacts?.[safeSlideIndex];
+  const activePreviewPng =
+    activeDraftSlideArtifact?.previewPng || activeDraft?.artifacts.previewPng;
+  const hasPsd = Boolean(
+    activeDraftSlideArtifact?.editablePsd || activeDraft?.artifacts.editablePsd
+  );
+  const hasSvg = Boolean(
+    activeDraftSlideArtifact?.editableSvg || activeDraft?.artifacts.editableSvg
+  );
 
   return (
     <div className="space-y-6">
@@ -175,7 +201,7 @@ export function DraftStudioTab({
             >
               {references.map((r) => (
                 <option key={r.refId} value={r.refId}>
-                  {r.title} ({r.aspectRatio})
+                  {r.title} ({r.format === "carousel" ? `${r.slides?.length ?? 1} slides` : r.aspectRatio})
                 </option>
               ))}
               {references.length === 0 && (
@@ -253,17 +279,69 @@ export function DraftStudioTab({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Side-by-Side Visual Comparison */}
           <div className="lg:col-span-8 space-y-4">
+            {/* Carousel Slide Stepper */}
+            {totalScenes > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-500/30 bg-indigo-500/5 px-4 py-2.5">
+                <div className="flex items-center gap-2 text-xs font-medium text-indigo-200">
+                  <Layers className="h-4 w-4 text-indigo-400" />
+                  <span>
+                    Carousel Slide {safeSlideIndex + 1} of {totalScenes}
+                  </span>
+                  {activeScene?.slideRole && (
+                    <span className="rounded bg-indigo-600/30 px-2 py-0.5 text-[10px] uppercase text-indigo-200">
+                      {activeScene.slideRole}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setSlideIndex((i) => Math.max(0, i - 1))}
+                    disabled={safeSlideIndex === 0}
+                    className="rounded-lg border border-zinc-700 p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  {Array.from({ length: totalScenes }).map((_, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => setSlideIndex(idx)}
+                      className={`h-7 min-w-7 rounded-lg px-2 text-xs font-medium transition ${
+                        idx === safeSlideIndex
+                          ? "bg-indigo-600 text-white"
+                          : "bg-zinc-900 text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() =>
+                      setSlideIndex((i) => Math.min(totalScenes - 1, i + 1))
+                    }
+                    disabled={safeSlideIndex === totalScenes - 1}
+                    className="rounded-lg border border-zinc-700 p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-3">
                 <div className="mb-2 flex items-center justify-between text-xs text-zinc-400">
-                  <span>Original Reference</span>
+                  <span>
+                    Original Reference
+                    {totalScenes > 1 ? ` (Slide ${safeSlideIndex + 1})` : ""}
+                  </span>
                   <span>{activeRef?.aspectRatio}</span>
                 </div>
                 <div className="flex h-80 items-center justify-center rounded-xl bg-zinc-900/60 p-2">
-                  {activeRef && (
+                  {activeRef && activeRefSlidePath && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={`/api/files/references/${activeRef.refId}/${activeRef.relativePath}`}
+                      src={`/api/files/references/${activeRef.refId}/${activeRefSlidePath}`}
                       alt={activeRef.title}
                       className="max-h-76 max-w-full rounded object-contain"
                     />
@@ -274,17 +352,18 @@ export function DraftStudioTab({
               <div className="rounded-2xl border border-indigo-500/40 bg-zinc-950 p-3">
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <span className="font-medium text-indigo-300">
-                    Your Brand Draft Preview
+                    Your Brand Draft
+                    {totalScenes > 1 ? ` (Slide ${safeSlideIndex + 1})` : ""}
                   </span>
                   <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
                     {activeDraft.providerUsed}
                   </span>
                 </div>
                 <div className="flex h-80 items-center justify-center rounded-xl bg-zinc-900/60 p-2">
-                  {activeDraft.artifacts.previewPng ? (
+                  {activePreviewPng ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={`/api/files/drafts/${activeDraft.draftId}/${activeDraft.artifacts.previewPng}?t=${encodeURIComponent(
+                      src={`/api/files/drafts/${activeDraft.draftId}/${activePreviewPng}?t=${encodeURIComponent(
                         activeDraft.updatedAt
                       )}`}
                       alt="Generated Draft"
@@ -308,7 +387,9 @@ export function DraftStudioTab({
                       Export &amp; Port to External Software
                     </h3>
                     <p className="text-xs text-zinc-400">
-                      Includes layered files, transparent cutouts, background plate, copy.md, and brand fonts.
+                      {totalScenes > 1
+                        ? `Includes all ${totalScenes} carousel slides (PSD/SVG/PNG), transparent cutouts, copy.md, and brand fonts.`
+                        : "Includes layered files, transparent cutouts, background plate, copy.md, and brand fonts."}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -319,20 +400,24 @@ export function DraftStudioTab({
                       <Download className="h-3.5 w-3.5" />
                       Download ZIP ({activeDraft.exportChoice.toUpperCase()})
                     </a>
-                    {activeDraft.artifacts.editablePsd && (
+                    {hasPsd && (
                       <a
-                        href={`/api/drafts/${activeDraft.draftId}/download?raw=psd`}
+                        href={`/api/drafts/${activeDraft.draftId}/download?raw=psd&slide=${safeSlideIndex}`}
                         className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
                       >
-                        .PSD Only
+                        {totalScenes > 1
+                          ? `Slide ${safeSlideIndex + 1} .PSD`
+                          : ".PSD Only"}
                       </a>
                     )}
-                    {activeDraft.artifacts.editableSvg && (
+                    {hasSvg && (
                       <a
-                        href={`/api/drafts/${activeDraft.draftId}/download?raw=svg`}
+                        href={`/api/drafts/${activeDraft.draftId}/download?raw=svg&slide=${safeSlideIndex}`}
                         className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
                       >
-                        .SVG Only
+                        {totalScenes > 1
+                          ? `Slide ${safeSlideIndex + 1} .SVG`
+                          : ".SVG Only"}
                       </a>
                     )}
                     <button
@@ -363,7 +448,7 @@ export function DraftStudioTab({
                   All contrast &amp; character budgets passed cleanly.
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2 max-h-40 overflow-y-auto">
                   {activeDraft.warnings.map((w, idx) => (
                     <div
                       key={idx}
@@ -389,7 +474,7 @@ export function DraftStudioTab({
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-                  Pre-Port Quick Swaps
+                  Quick Swaps{totalScenes > 1 ? ` (Slide ${safeSlideIndex + 1})` : ""}
                 </span>
                 <button
                   disabled={updating}
@@ -475,7 +560,7 @@ export function DraftStudioTab({
                     >
                       <span>{d.draftId}</span>
                       <span className="uppercase text-[10px]">
-                        {d.executionMode} • {d.exportChoice}
+                        {d.blueprint?.format || "static"} • {d.executionMode}
                       </span>
                     </button>
                   ))}

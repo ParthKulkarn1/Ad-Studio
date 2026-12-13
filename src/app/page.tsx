@@ -89,10 +89,10 @@ export default function HomePage() {
             </div>
             <div>
               <h1 className="text-sm font-semibold text-white">
-                Ad Studio <span className="text-zinc-500 font-normal">• Local Phase 1</span>
+                Ad Studio <span className="text-zinc-500 font-normal">• Local Phase 2</span>
               </h1>
               <p className="text-[11px] text-zinc-400">
-                Brand Kit + Ad Deconstruction + Portable PSD / SVG Bundles
+                Brand Kits + Ad Crawlers + Static &amp; Carousel PSD / SVG Bundles
               </p>
             </div>
           </div>
@@ -194,6 +194,7 @@ export default function HomePage() {
           <ReferencesTab
             references={references}
             selectedRefId={selectedRefId}
+            selectedBrandId={selectedBrandId}
             onSelectRef={setSelectedRefId}
             onReferencesChanged={refreshAll}
             onGoToStudio={() => setTab("studio")}

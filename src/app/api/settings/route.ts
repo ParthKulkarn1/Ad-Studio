@@ -17,18 +17,29 @@ const SettingsPatchSchema = z.object({
   localComfyUrl: z.string().optional(),
   defaultStaticExport: z.enum(["both", "psd", "svg"]).optional(),
   defaultVideoExport: z.enum(["both", "fcpxml", "otio"]).optional(),
+  metaAdLibraryToken: z.string().optional(),
+  searchApiKey: z.string().optional(),
 });
 
-export async function GET() {
-  const s = getSettings();
-  return NextResponse.json({
+function maskSecret(val: string): string {
+  return val ? "••••••••" + val.slice(-4) : "";
+}
+
+function formatSettingsResponse(s: ReturnType<typeof getSettings>) {
+  return {
     ...s,
     hasGeminiKey: Boolean(s.geminiApiKey.trim()),
-    geminiApiKey: s.geminiApiKey ? "••••••••" + s.geminiApiKey.slice(-4) : "",
-    openaiCompatibleApiKey: s.openaiCompatibleApiKey
-      ? "••••••••" + s.openaiCompatibleApiKey.slice(-4)
-      : "",
-  });
+    hasMetaToken: Boolean(s.metaAdLibraryToken.trim()),
+    hasSearchApiKey: Boolean(s.searchApiKey.trim()),
+    geminiApiKey: maskSecret(s.geminiApiKey),
+    openaiCompatibleApiKey: maskSecret(s.openaiCompatibleApiKey),
+    metaAdLibraryToken: maskSecret(s.metaAdLibraryToken),
+    searchApiKey: maskSecret(s.searchApiKey),
+  };
+}
+
+export async function GET() {
+  return NextResponse.json(formatSettingsResponse(getSettings()));
 }
 
 export async function PUT(req: Request) {
@@ -37,30 +48,20 @@ export async function PUT(req: Request) {
     const parsed = SettingsPatchSchema.parse(body);
 
     const patch: Record<string, unknown> = { ...parsed };
-    if (
-      typeof parsed.geminiApiKey === "string" &&
-      parsed.geminiApiKey.startsWith("••••")
-    ) {
-      delete patch.geminiApiKey;
-    }
-    if (
-      typeof parsed.openaiCompatibleApiKey === "string" &&
-      parsed.openaiCompatibleApiKey.startsWith("••••")
-    ) {
-      delete patch.openaiCompatibleApiKey;
+    for (const secretField of [
+      "geminiApiKey",
+      "openaiCompatibleApiKey",
+      "metaAdLibraryToken",
+      "searchApiKey",
+    ] as const) {
+      const val = parsed[secretField];
+      if (typeof val === "string" && val.startsWith("••••")) {
+        delete patch[secretField];
+      }
     }
 
     const updated = saveSettings(patch);
-    return NextResponse.json({
-      ...updated,
-      hasGeminiKey: Boolean(updated.geminiApiKey.trim()),
-      geminiApiKey: updated.geminiApiKey
-        ? "••••••••" + updated.geminiApiKey.slice(-4)
-        : "",
-      openaiCompatibleApiKey: updated.openaiCompatibleApiKey
-        ? "••••••••" + updated.openaiCompatibleApiKey.slice(-4)
-        : "",
-    });
+    return NextResponse.json(formatSettingsResponse(updated));
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Invalid settings" },

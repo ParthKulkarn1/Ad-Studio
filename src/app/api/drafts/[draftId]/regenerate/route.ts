@@ -4,6 +4,7 @@ import { regenerateDraftPart } from "@/lib/pipeline/draft-runner";
 
 const RegenSchema = z.object({
   action: z.enum(["swap_product", "update_copy", "regenerate_bg", "switch_export"]),
+  sceneIndex: z.number().int().min(0).optional(),
   assetId: z.string().optional(),
   layerUpdates: z.record(z.string()).optional(),
   exportChoice: z.enum(["both", "psd", "svg"]).optional(),

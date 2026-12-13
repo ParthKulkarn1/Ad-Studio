@@ -6,6 +6,8 @@ import type { AppSettings, ExecutionMode, ExportFormatChoice } from "@/lib/types
 
 export interface SettingsView extends AppSettings {
   hasGeminiKey?: boolean;
+  hasMetaToken?: boolean;
+  hasSearchApiKey?: boolean;
 }
 
 export function SettingsModal({
@@ -183,6 +185,46 @@ export function SettingsModal({
                     setForm({ ...form, localVisionModel: e.target.value })
                   }
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Phase 2 Ad Source Connectors */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-3">
+            <h3 className="text-sm font-medium text-amber-300">
+              Ad Source Connectors (Meta / TikTok / Google)
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Optional API credentials for automated keyword crawling. Direct ad/image URL imports and multi-slide carousel uploads work without any connector keys.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-zinc-400">
+                  Meta Ad Library Token
+                </label>
+                <input
+                  type="password"
+                  value={form.metaAdLibraryToken || ""}
+                  onChange={(e) =>
+                    setForm({ ...form, metaAdLibraryToken: e.target.value })
+                  }
+                  placeholder="EAAB..."
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-zinc-400">
+                  SearchApi Key (Meta / TikTok / Google)
+                </label>
+                <input
+                  type="password"
+                  value={form.searchApiKey || ""}
+                  onChange={(e) =>
+                    setForm({ ...form, searchApiKey: e.target.value })
+                  }
+                  placeholder="searchapi_..."
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
                 />
               </div>
             </div>

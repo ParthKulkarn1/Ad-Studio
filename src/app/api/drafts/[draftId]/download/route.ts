@@ -17,29 +17,43 @@ export async function GET(
 
   const url = new URL(req.url);
   const format = url.searchParams.get("format"); // both | psd | svg
-  const raw = url.searchParams.get("raw"); // psd | svg | png
+  const raw = url.searchParams.get("raw"); // psd | svg
+  const slideParam = url.searchParams.get("slide");
+  const slideIdx = slideParam !== null ? Math.max(0, Number(slideParam) || 0) : 0;
   const draftDir = getDraftDir(draftId);
 
-  if (raw === "psd" && draft.artifacts.editablePsd) {
-    const filePath = resolveSafeSubpath(draftDir, draft.artifacts.editablePsd);
-    const bytes = fs.readFileSync(filePath);
-    return new NextResponse(bytes, {
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Disposition": `attachment; filename="${draftId}_editable.psd"`,
-      },
-    });
+  const slideArtifact = draft.artifacts.slideArtifacts?.[slideIdx];
+  const slideTag =
+    (draft.artifacts.slideArtifacts?.length ?? 0) > 1
+      ? `_slide_${String(slideIdx + 1).padStart(2, "0")}`
+      : "";
+
+  if (raw === "psd") {
+    const rel = slideArtifact?.editablePsd || draft.artifacts.editablePsd;
+    if (rel) {
+      const filePath = resolveSafeSubpath(draftDir, rel);
+      const bytes = fs.readFileSync(filePath);
+      return new NextResponse(bytes, {
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Disposition": `attachment; filename="${draftId}${slideTag}_editable.psd"`,
+        },
+      });
+    }
   }
 
-  if (raw === "svg" && draft.artifacts.editableSvg) {
-    const filePath = resolveSafeSubpath(draftDir, draft.artifacts.editableSvg);
-    const bytes = fs.readFileSync(filePath);
-    return new NextResponse(bytes, {
-      headers: {
-        "Content-Type": "image/svg+xml",
-        "Content-Disposition": `attachment; filename="${draftId}_editable.svg"`,
-      },
-    });
+  if (raw === "svg") {
+    const rel = slideArtifact?.editableSvg || draft.artifacts.editableSvg;
+    if (rel) {
+      const filePath = resolveSafeSubpath(draftDir, rel);
+      const bytes = fs.readFileSync(filePath);
+      return new NextResponse(bytes, {
+        headers: {
+          "Content-Type": "image/svg+xml",
+          "Content-Disposition": `attachment; filename="${draftId}${slideTag}_editable.svg"`,
+        },
+      });
+    }
   }
 
   const bundleDir = draft.artifacts.bundleDir
@@ -55,9 +69,17 @@ export async function GET(
   );
 
   if (format === "psd") {
-    await zipDirectory(bundleDir, customZipPath, (rel) => rel !== "editable.svg");
+    await zipDirectory(
+      bundleDir,
+      customZipPath,
+      (rel) => !rel.endsWith("editable.svg")
+    );
   } else if (format === "svg") {
-    await zipDirectory(bundleDir, customZipPath, (rel) => rel !== "editable.psd");
+    await zipDirectory(
+      bundleDir,
+      customZipPath,
+      (rel) => !rel.endsWith("editable.psd")
+    );
   } else if (!fs.existsSync(customZipPath)) {
     await zipDirectory(bundleDir, customZipPath);
   }

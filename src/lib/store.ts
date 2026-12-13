@@ -72,6 +72,8 @@ export function defaultSettings(): AppSettings {
     localComfyUrl: process.env.COMFYUI_BASE_URL ?? "http://127.0.0.1:8188",
     defaultStaticExport: "both",
     defaultVideoExport: "both",
+    metaAdLibraryToken: process.env.META_AD_LIBRARY_TOKEN ?? "",
+    searchApiKey: process.env.SEARCHAPI_KEY ?? "",
   };
 }
 

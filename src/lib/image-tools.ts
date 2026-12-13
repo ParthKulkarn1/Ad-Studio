@@ -184,3 +184,117 @@ export async function generateStudioBackgroundPng(options: {
 
   await sharp(Buffer.from(svg)).png().toFile(outputPath);
 }
+
+/**
+ * Computes a 64-bit DCT perceptual hash (pHash) as a 16-character hex string.
+ * Resizes the image to 32x32 grayscale, evaluates the top-left 8x8 DCT
+ * low-frequency coefficients, and thresholds against the median (excluding DC).
+ */
+export async function computePerceptualHash(
+  input: string | Buffer
+): Promise<string> {
+  const N = 32;
+  const { data } = await sharp(input)
+    .grayscale()
+    .resize(N, N, { fit: "fill" })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const dctVals: number[] = [];
+  for (let u = 0; u < 8; u++) {
+    for (let v = 0; v < 8; v++) {
+      let sum = 0;
+      for (let x = 0; x < N; x++) {
+        const cosX = Math.cos(((2 * x + 1) * u * Math.PI) / (2 * N));
+        for (let y = 0; y < N; y++) {
+          const cosY = Math.cos(((2 * y + 1) * v * Math.PI) / (2 * N));
+          sum += data[x * N + y] * cosX * cosY;
+        }
+      }
+      dctVals.push(sum);
+    }
+  }
+
+  // Exclude DC term (index 0) when computing median threshold
+  const ac = dctVals.slice(1).sort((a, b) => a - b);
+  const median = ac[Math.floor(ac.length / 2)] ?? 0;
+
+  let bits = 0n;
+  for (let i = 0; i < 64; i++) {
+    if (dctVals[i] > median) {
+      bits |= 1n << BigInt(63 - i);
+    }
+  }
+  return bits.toString(16).padStart(16, "0");
+}
+
+export function hammingDistanceHex(hashA: string, hashB: string): number {
+  if (!hashA || !hashB) return 64;
+  let xor = BigInt(`0x${hashA}`) ^ BigInt(`0x${hashB}`);
+  let dist = 0;
+  while (xor > 0n) {
+    dist += Number(xor & 1n);
+    xor >>= 1n;
+  }
+  return dist;
+}
+
+export function pHashSimilarity(hashA: string, hashB: string): number {
+  return 1 - hammingDistanceHex(hashA, hashB) / 64;
+}
+
+/**
+ * Deterministic visual reproducibility heuristic (1–10) for offline/local scoring
+ * based on contrast range, channel balance, and clean aspect ratio.
+ */
+export async function computeVisualReproducibilityHeuristic(
+  filePath: string
+): Promise<{ score: number; reason: string }> {
+  const image = sharp(filePath);
+  const [meta, stats] = await Promise.all([image.metadata(), image.stats()]);
+  const width = meta.width ?? 1080;
+  const height = meta.height ?? 1080;
+  const ratio = width / Math.max(1, height);
+
+  const avgStdev =
+    (stats.channels[0].stdev +
+      stats.channels[1].stdev +
+      stats.channels[2].stdev) /
+    3;
+
+  let score = 6.2;
+  const notes: string[] = [];
+
+  // Good visual contrast without extreme noise
+  if (avgStdev >= 35 && avgStdev <= 82) {
+    score += 1.6;
+    notes.push("balanced visual contrast");
+  } else if (avgStdev < 18) {
+    score -= 1.0;
+    notes.push("low contrast variance");
+  } else {
+    score += 0.6;
+    notes.push("high visual density");
+  }
+
+  // Standard social ad ratios (1:1, 4:5, 9:16, 16:9) swap cleanly
+  if (
+    Math.abs(ratio - 1) < 0.08 ||
+    Math.abs(ratio - 0.8) < 0.08 ||
+    Math.abs(ratio - 9 / 16) < 0.08
+  ) {
+    score += 1.2;
+    notes.push("standard ad aspect ratio");
+  }
+
+  if (Math.min(width, height) >= 600) {
+    score += 0.5;
+    notes.push("crisp resolution");
+  }
+
+  const clamped = Math.max(1, Math.min(10, Number(score.toFixed(1))));
+  return {
+    score: clamped,
+    reason: `Visual clarity heuristic: ${notes.join(", ")}.`,
+  };
+}

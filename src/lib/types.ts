@@ -17,6 +17,8 @@ export interface AppSettings {
   localComfyUrl: string;
   defaultStaticExport: ExportFormatChoice;
   defaultVideoExport: VideoExportFormatChoice;
+  metaAdLibraryToken: string;
+  searchApiKey: string;
 }
 
 export type AssetKind = "logo" | "product_cutout" | "font" | "background";
@@ -73,6 +75,15 @@ export type AdSourceType =
   | "tiktok_center"
   | "google_transparency";
 
+export interface ReferenceSlide {
+  slideIndex: number;
+  relativePath: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  pHash?: string;
+}
+
 export interface ReferenceAd {
   refId: string;
   title: string;
@@ -80,8 +91,16 @@ export interface ReferenceAd {
   sourceUrl?: string;
   format: "static" | "carousel" | "video";
   nicheTags: string[];
+  advertiserName?: string;
+  country?: string;
+  adStartDate?: string;
   daysActive?: number;
+  longevityScore?: number;
   reproducibilityScore?: number;
+  qualityScore?: number;
+  scoreReason?: string;
+  pHash?: string;
+  slides?: ReferenceSlide[];
   relativePath: string;
   mimeType: string;
   width: number;
@@ -135,8 +154,10 @@ export interface BlueprintLayer {
 
 export interface BlueprintScene {
   sceneId: string;
+  slideRole?: string;
   startMs: number;
   endMs: number;
+  backgroundPrompt?: string;
   backgroundColors: [string, string];
   backgroundRelativePath?: string;
   layers: BlueprintLayer[];
@@ -159,10 +180,19 @@ export interface PreflightWarning {
   message: string;
 }
 
+export interface SlideArtifact {
+  sceneId: string;
+  slideIndex: number;
+  previewPng: string;
+  editableSvg?: string;
+  editablePsd?: string;
+}
+
 export interface DraftArtifacts {
   previewPng?: string;
   editableSvg?: string;
   editablePsd?: string;
+  slideArtifacts?: SlideArtifact[];
   bundleDir?: string;
   zipPath?: string;
 }

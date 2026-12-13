@@ -5,10 +5,12 @@ import path from "node:path";
 import { readPsd } from "ag-psd";
 import JSZip from "jszip";
 import sharp from "sharp";
+import { ingestReferenceAd } from "../lib/connectors/ingest";
+import { getConnector } from "../lib/connectors/registry";
 import { createProductCutout, inspectImage } from "../lib/image-tools";
 import { getBrandDir, getDraftDir, getReferenceDir } from "../lib/paths";
 import { regenerateDraftPart, runDraftGeneration } from "../lib/pipeline/draft-runner";
-import { closeDb, saveBrand, saveReference } from "../lib/store";
+import { closeDb, defaultSettings, saveBrand, saveReference } from "../lib/store";
 
 async function main() {
   const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), "ad-studio-test-"));
@@ -197,11 +199,121 @@ async function main() {
       "Regenerated SVG missing updated copy"
     );
 
+    // 5. Phase 2: Test pHash Deduplication, Scoring & Connector Registry
+    const slide1Buf = await sharp(
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080">
+          <rect width="1080" height="1080" fill="#1F2937"/>
+          <circle cx="540" cy="540" r="240" fill="#D97757"/>
+        </svg>`
+      )
+    )
+      .png()
+      .toBuffer();
+    const slide2Buf = await sharp(
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080">
+          <rect width="1080" height="1080" fill="#0F172A"/>
+          <rect x="200" y="200" width="680" height="680" rx="40" fill="#38BDF8"/>
+        </svg>`
+      )
+    )
+      .png()
+      .toBuffer();
+    const slide3Buf = await sharp(
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080">
+          <rect width="1080" height="1080" fill="#111827"/>
+          <polygon points="540,180 900,860 180,860" fill="#F59E0B"/>
+        </svg>`
+      )
+    )
+      .png()
+      .toBuffer();
+
+    const carouselIngest = await ingestReferenceAd({
+      title: "3-Slide Skincare Carousel",
+      sourceType: "meta_library",
+      nicheTags: ["skincare", "carousel"],
+      daysActive: 48,
+      slides: [
+        { bytes: slide1Buf, mimeType: "image/png", ext: ".png" },
+        { bytes: slide2Buf, mimeType: "image/png", ext: ".png" },
+        { bytes: slide3Buf, mimeType: "image/png", ext: ".png" },
+      ],
+      executionMode: "local",
+    });
+    assert.equal(carouselIngest.status, "ingested", "Carousel ingest failed");
+    const carouselRef = carouselIngest.reference;
+    assert.equal(carouselRef.format, "carousel");
+    assert.equal(carouselRef.slides?.length, 3);
+    assert(typeof carouselRef.pHash === "string" && carouselRef.pHash.length === 16);
+    assert(typeof carouselRef.qualityScore === "number" && carouselRef.qualityScore > 0);
+    assert.equal(carouselRef.longevityScore, 9.0);
+
+    // Duplicate pHash check
+    const dupIngest = await ingestReferenceAd({
+      title: "Duplicate Carousel",
+      sourceType: "upload",
+      slides: [{ bytes: slide1Buf, mimeType: "image/png", ext: ".png" }],
+      executionMode: "local",
+    });
+    assert.equal(dupIngest.status, "duplicate", "pHash dedup should catch duplicate slide");
+
+    // Verify pluggable connectors report cleanly when unconfigured
+    const metaConn = getConnector("meta_library");
+    assert.equal(metaConn.isConfigured(defaultSettings()), false);
+
+    // 6. Phase 2: Generate 3-slide Carousel Draft + Verify PSD/SVG/ZIP
+    const carouselDraft = await runDraftGeneration({
+      brandId,
+      refId: carouselRef.refId,
+      executionMode: "local",
+      exportChoice: "both",
+    });
+    assert.equal(carouselDraft.status, "completed", `Carousel draft failed: ${carouselDraft.error}`);
+    assert.equal(carouselDraft.blueprint?.format, "carousel");
+    assert.equal(carouselDraft.blueprint?.scenes.length, 3);
+    assert.equal(carouselDraft.artifacts.slideArtifacts?.length, 3);
+
+    const carouselDir = getDraftDir(carouselDraft.draftId);
+    const carouselZip = await JSZip.loadAsync(
+      fs.readFileSync(path.join(carouselDir, carouselDraft.artifacts.zipPath!))
+    );
+    const carouselZipFiles = Object.keys(carouselZip.files);
+    assert(carouselZipFiles.includes("slide_01_preview.png"), "ZIP missing slide 1 preview");
+    assert(carouselZipFiles.includes("slide_02_editable.psd"), "ZIP missing slide 2 PSD");
+    assert(carouselZipFiles.includes("slide_03_editable.svg"), "ZIP missing slide 3 SVG");
+
+    // Test per-slide quick copy update on slide 2 (sceneIndex: 1)
+    const updatedSlide2 = await regenerateDraftPart({
+      draftId: carouselDraft.draftId,
+      sceneIndex: 1,
+      action: "update_copy",
+      layerUpdates: { headline: "Slide Two Custom Benefit" },
+    });
+    const slide2SvgText = fs
+      .readFileSync(
+        path.join(carouselDir, updatedSlide2.artifacts.slideArtifacts![1].editableSvg!),
+        "utf-8"
+      )
+      .replace(/<[^>]+>/g, " ");
+    assert(
+      slide2SvgText.includes("Slide") &&
+        slide2SvgText.includes("Two") &&
+        slide2SvgText.includes("Custom") &&
+        slide2SvgText.includes("Benefit"),
+      "Carousel slide 2 SVG missing updated copy"
+    );
+
     console.log("ALL PIPELINE CHECKS PASSED:", {
       draftId: draft.draftId,
+      carouselDraftId: carouselDraft.draftId,
+      carouselSlides: carouselDraft.artifacts.slideArtifacts?.length,
       providerUsed: draft.providerUsed,
       psdLayers: layerNames,
       zipEntries: zipFiles.length,
+      carouselZipEntries: carouselZipFiles.length,
     });
   } finally {
     closeDb();

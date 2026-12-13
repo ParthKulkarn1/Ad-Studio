@@ -1,15 +1,47 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { generateSynthesisPlan } from "../ai/provider";
-import { buildStaticExportBundle } from "../exporter/static-exporter";
+import {
+  buildStaticExportBundle,
+  type ExportBundleResult,
+} from "../exporter/static-exporter";
 import { generateStudioBackgroundPng } from "../image-tools";
 import { getDraftDir, getReferenceDir, resolveSafeSubpath } from "../paths";
 import { getBrand, getDraft, getReference, getSettings, saveDraft } from "../store";
 import type {
+  DraftArtifacts,
   DraftRecord,
   ExecutionMode,
   ExportFormatChoice,
 } from "../types";
+
+function mapExportArtifacts(
+  draftDir: string,
+  exported: ExportBundleResult
+): DraftArtifacts {
+  return {
+    previewPng: path.relative(draftDir, exported.previewPngPath),
+    editableSvg: exported.editableSvgPath
+      ? path.relative(draftDir, exported.editableSvgPath)
+      : undefined,
+    editablePsd: exported.editablePsdPath
+      ? path.relative(draftDir, exported.editablePsdPath)
+      : undefined,
+    slideArtifacts: exported.slideResults.map((s) => ({
+      sceneId: s.sceneId,
+      slideIndex: s.slideIndex,
+      previewPng: path.relative(draftDir, s.previewPngPath),
+      editableSvg: s.editableSvgPath
+        ? path.relative(draftDir, s.editableSvgPath)
+        : undefined,
+      editablePsd: s.editablePsdPath
+        ? path.relative(draftDir, s.editablePsdPath)
+        : undefined,
+    })),
+    bundleDir: path.relative(draftDir, exported.bundleDir),
+    zipPath: path.relative(draftDir, exported.zipPath),
+  };
+}
 
 export async function runDraftGeneration(options: {
   brandId: string;
@@ -38,7 +70,7 @@ export async function runDraftGeneration(options: {
     exportChoice,
     status: "deconstructing",
     progress: 15,
-    statusMessage: `Deconstructing reference ad using ${executionMode.toUpperCase()} mode...`,
+    statusMessage: `Deconstructing ${ref.format} reference using ${executionMode.toUpperCase()} mode...`,
     warnings: [],
     artifacts: {},
     createdAt: now,
@@ -48,14 +80,19 @@ export async function runDraftGeneration(options: {
   try {
     const draftDir = getDraftDir(draftId);
     const refDir = getReferenceDir(ref.refId);
-    const refImagePath = resolveSafeSubpath(refDir, ref.relativePath);
-    const bgOutputPath = path.join(draftDir, "bg_plate.png");
+    const slideImagePaths = ref.slides?.length
+      ? ref.slides.map((s) => resolveSafeSubpath(refDir, s.relativePath))
+      : [resolveSafeSubpath(refDir, ref.relativePath)];
+    const refImagePath = slideImagePaths[0];
 
     draft = saveDraft({
       ...draft,
       status: "adapting",
       progress: 45,
-      statusMessage: "Adapting layout, copy slots, and brand colors...",
+      statusMessage:
+        slideImagePaths.length > 1
+          ? `Adapting ${slideImagePaths.length} carousel slides, copy slots, and brand colors...`
+          : "Adapting layout, copy slots, and brand colors...",
     });
 
     const plan = await generateSynthesisPlan({
@@ -63,9 +100,10 @@ export async function runDraftGeneration(options: {
       settings,
       ref,
       refImagePath,
+      slideImagePaths,
       brand,
       blueprintId: `bp_${draftId}`,
-      bgOutputPath,
+      draftDir,
     });
 
     draft = saveDraft({
@@ -81,7 +119,7 @@ export async function runDraftGeneration(options: {
       draftDir,
       blueprint: plan.blueprint,
       brand,
-      bgPngPath: bgOutputPath,
+      bgPngPaths: plan.bgOutputPaths,
       exportChoice,
     });
 
@@ -89,19 +127,12 @@ export async function runDraftGeneration(options: {
       ...draft,
       status: "completed",
       progress: 100,
-      statusMessage: "Draft ready for review and export.",
+      statusMessage:
+        plan.blueprint.scenes.length > 1
+          ? `${plan.blueprint.scenes.length}-slide carousel draft ready for review and export.`
+          : "Draft ready for review and export.",
       warnings: exported.warnings,
-      artifacts: {
-        previewPng: path.relative(draftDir, exported.previewPngPath),
-        editableSvg: exported.editableSvgPath
-          ? path.relative(draftDir, exported.editableSvgPath)
-          : undefined,
-        editablePsd: exported.editablePsdPath
-          ? path.relative(draftDir, exported.editablePsdPath)
-          : undefined,
-        bundleDir: path.relative(draftDir, exported.bundleDir),
-        zipPath: path.relative(draftDir, exported.zipPath),
-      },
+      artifacts: mapExportArtifacts(draftDir, exported),
     });
 
     return draft;
@@ -117,9 +148,29 @@ export async function runDraftGeneration(options: {
   }
 }
 
+export async function runBatchDraftGeneration(options: {
+  brandId: string;
+  refIds: string[];
+  executionMode?: ExecutionMode;
+  exportChoice?: ExportFormatChoice;
+}): Promise<DraftRecord[]> {
+  const drafts: DraftRecord[] = [];
+  for (const refId of options.refIds) {
+    const draft = await runDraftGeneration({
+      brandId: options.brandId,
+      refId,
+      executionMode: options.executionMode,
+      exportChoice: options.exportChoice,
+    });
+    drafts.push(draft);
+  }
+  return drafts;
+}
+
 export async function regenerateDraftPart(options: {
   draftId: string;
   action: "swap_product" | "update_copy" | "regenerate_bg" | "switch_export";
+  sceneIndex?: number;
   assetId?: string;
   layerUpdates?: Record<string, string>;
   exportChoice?: ExportFormatChoice;
@@ -132,9 +183,12 @@ export async function regenerateDraftPart(options: {
   if (!brand) throw new Error("Brand not found");
 
   const draftDir = getDraftDir(existing.draftId);
-  const bgOutputPath = path.join(draftDir, "bg_plate.png");
   const blueprint = structuredClone(existing.blueprint);
-  const scene = blueprint.scenes[0];
+  const targetIdx = Math.max(
+    0,
+    Math.min(blueprint.scenes.length - 1, options.sceneIndex ?? 0)
+  );
+  const scene = blueprint.scenes[targetIdx];
 
   if (options.action === "swap_product" && options.assetId) {
     for (const layer of scene.layers) {
@@ -156,6 +210,12 @@ export async function regenerateDraftPart(options: {
     const flipped = scene.backgroundColors[1] || brand.palette.accent;
     const base = scene.backgroundColors[0] || brand.palette.primary;
     scene.backgroundColors = [flipped, base];
+    const bgFile =
+      scene.backgroundRelativePath ||
+      (blueprint.scenes.length === 1
+        ? "bg_plate.png"
+        : `bg_plate_${String(targetIdx + 1).padStart(2, "0")}.png`);
+    const bgOutputPath = resolveSafeSubpath(draftDir, bgFile);
     await generateStudioBackgroundPng({
       width: blueprint.resolution.width,
       height: blueprint.resolution.height,
@@ -164,14 +224,24 @@ export async function regenerateDraftPart(options: {
       accentHex: brand.palette.accent,
       outputPath: bgOutputPath,
     });
+    scene.backgroundRelativePath = bgFile;
   }
+
+  const bgPngPaths = blueprint.scenes.map((sc, i) => {
+    const rel =
+      sc.backgroundRelativePath ||
+      (blueprint.scenes.length === 1
+        ? "bg_plate.png"
+        : `bg_plate_${String(i + 1).padStart(2, "0")}.png`);
+    return resolveSafeSubpath(draftDir, rel);
+  });
 
   const exportChoice = options.exportChoice ?? existing.exportChoice;
   const exported = await buildStaticExportBundle({
     draftDir,
     blueprint,
     brand,
-    bgPngPath: bgOutputPath,
+    bgPngPaths,
     exportChoice,
   });
 
@@ -182,16 +252,6 @@ export async function regenerateDraftPart(options: {
     warnings: exported.warnings,
     status: "completed",
     statusMessage: "Draft updated and re-packaged.",
-    artifacts: {
-      previewPng: path.relative(draftDir, exported.previewPngPath),
-      editableSvg: exported.editableSvgPath
-        ? path.relative(draftDir, exported.editableSvgPath)
-        : undefined,
-      editablePsd: exported.editablePsdPath
-        ? path.relative(draftDir, exported.editablePsdPath)
-        : undefined,
-      bundleDir: path.relative(draftDir, exported.bundleDir),
-      zipPath: path.relative(draftDir, exported.zipPath),
-    },
+    artifacts: mapExportArtifacts(draftDir, exported),
   });
 }
